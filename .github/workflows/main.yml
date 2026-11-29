@@ -1,18 +1,27 @@
 name: Build Android APK
-on: workflow_dispatch
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
 
 jobs:
   build:
     runs-on: ubuntu-24.04
+
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - name: Extract project
+        run: unzip -q exo-mobil-qt.zip -d source
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
-      - name: Qt desktop (host tools)
+      - name: Install Qt host
         uses: jurplel/install-qt-action@v4
         with:
           version: 6.8.3
@@ -21,10 +30,10 @@ jobs:
           arch: linux_gcc_64
           cache: true
 
-      - name: Remember host path
-        run: echo "QT_HOST=$QT_ROOT_DIR" >> $GITHUB_ENV
+      - name: Save host path
+        run: echo "QT_HOST=$QT_ROOT_DIR" >> "$GITHUB_ENV"
 
-      - name: Qt for Android
+      - name: Install Qt Android
         uses: jurplel/install-qt-action@v4
         with:
           version: 6.8.3
@@ -33,20 +42,37 @@ jobs:
           arch: android_arm64_v8a
           cache: true
 
-      - name: Android SDK / NDK
+      - name: Install Android SDK
         run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;26.1.10909125" "platforms;android-34" "build-tools;34.0.0"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.1.10909125" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Configure
+        shell: bash
+        run: |
+          SRC_DIR="$(find source -name CMakeLists.txt -printf '%h\n' | head -n1)"
+          test -n "$SRC_DIR"
+          "$QT_ROOT_DIR/bin/qt-cmake" -S "$SRC_DIR" -B build \
+            -DQT_HOST_PATH="$QT_HOST" \
+            -DANDROID_SDK_ROOT="$ANDROID_HOME" \
+            -DANDROID_NDK_ROOT="$ANDROID_HOME/ndk/26.1.10909125" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24
 
       - name: Build APK
+        run: cmake --build build --target apk --parallel 2
+
+      - name: Find APK
+        shell: bash
         run: |
-          $QT_ROOT_DIR/bin/qt-cmake -S . -B build \
-            -DQT_HOST_PATH=$QT_HOST \
-            -DANDROID_SDK_ROOT=$ANDROID_HOME \
-            -DANDROID_NDK_ROOT=$ANDROID_HOME/ndk/26.1.10909125
-          cmake --build build --target apk
+          APK="$(find build -type f -name '*.apk' | head -n1)"
+          test -n "$APK"
+          mkdir -p output
+          cp "$APK" output/Exo-Mobil.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: exo-mobil-apk
-          path: build/android-build/build/outputs/apk/**/*.apk
+          name: Exo-Mobil-APK
+          path: output/Exo-Mobil.apk
+          if-no-files-found: error
+          retention-days: 14
