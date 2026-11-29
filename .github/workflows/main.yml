@@ -54,8 +54,44 @@ jobs:
           test -n "$SRC_DIR"
           "$QT_ROOT_DIR/bin/qt-cmake" -S "$SRC_DIR" -B build -DQT_HOST_PATH="$QT_HOST" -DANDROID_SDK_ROOT="$ANDROID_HOME" -DANDROID_NDK_ROOT="$ANDROID_HOME/ndk/26.1.10909125" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24
 
-      - name: Build APK
-        run: cmake --build build --target apk --parallel 2
+      - name: Configure Gradle mirrors and retry
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/maven-mirrors.gradle" <<'EOF'
+          settingsEvaluated { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
+                  maven { url 'https://maven.aliyun.com/repository/google' }
+                  maven { url 'https://maven.aliyun.com/repository/public' }
+              }
+          }
+          allprojects {
+              buildscript.repositories {
+                  maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
+                  maven { url 'https://maven.aliyun.com/repository/google' }
+                  maven { url 'https://maven.aliyun.com/repository/public' }
+              }
+              repositories {
+                  maven { url 'https://maven.aliyun.com/repository/google' }
+                  maven { url 'https://maven.aliyun.com/repository/public' }
+              }
+          }
+          EOF
+
+      - name: Build APK (retry on transient Maven rate limits)
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            echo "APK build attempt $attempt/3"
+            if cmake --build build --target apk --parallel 2; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep $((attempt * 30))
+            fi
+          done
+          exit 1
 
       - name: Find APK
         shell: bash
